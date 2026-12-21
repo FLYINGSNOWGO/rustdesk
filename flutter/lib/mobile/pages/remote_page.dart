@@ -5,6 +5,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_hbb/common/shared_state.dart';
 import 'package:flutter_hbb/common/widgets/toolbar.dart';
 import 'package:flutter_hbb/consts.dart';
+import 'package:flutter_hbb/mobile/widgets/android_touch_gestures.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse.dart';
 import 'package:flutter_hbb/mobile/widgets/floating_mouse_widgets.dart';
 import 'package:flutter_hbb/mobile/widgets/gesture_help.dart';
@@ -103,6 +104,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
   final FocusNode _mobileFocusNode = FocusNode();
   final FocusNode _physicalFocusNode = FocusNode();
   var _showEdit = false; // use soft keyboard
+  bool _fillOnKeyboardShown = false;
 
   Worker? _waylandKeyboardGateWorker;
   bool _waylandKeyboardGateInitialized = false;
@@ -284,6 +286,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       );
 
   void onSoftKeyboardChanged(bool visible) {
+    if (!mounted) return;
     if (!visible) {
       SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual, overlays: []);
       // [pi.version.isNotEmpty] -> check ready or not, avoid login without soft-keyboard
@@ -307,6 +310,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         });
       }
     } else {
+      final fill = _fillOnKeyboardShown;
+      _fillOnKeyboardShown = false;
+      if (fill &&
+          _showEdit &&
+          _mobileFocusNode.hasFocus &&
+          inputModel.keyboardPerm &&
+          inputModel.keyboardInputAllowed &&
+          !inputModel.isViewOnly) {
+        unawaited(
+            bind.sessionInputString(sessionId: sessionId, value: '按建议推进'));
+      }
       _iosKeyboardWorkaroundTimer?.cancel();
       _iosKeyboardWorkaroundTimer = null;
       _timer?.cancel();
@@ -453,15 +467,17 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         connectionId: sessionId.toString(),
         ffi: gFFI,
         onEnable: () async {
-          _openKeyboardUnlocked();
+          _openKeyboardUnlocked(fillOnShow: true);
         },
       );
       return;
     }
-    _openKeyboardUnlocked();
+    _openKeyboardUnlocked(fillOnShow: true);
   }
 
-  void _openKeyboardUnlocked() {
+  void _openKeyboardUnlocked({bool fillOnShow = false}) {
+    _fillOnKeyboardShown =
+        isAndroid && fillOnShow && !keyboardVisibilityController.isVisible;
     inputModel.keyboardInputAllowed = true;
     gFFI.invokeMethod("enable_soft_keyboard", true);
     // destroy first, so that our _value trick can work
@@ -566,13 +582,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
                               }
                               return Container(
                                 color: MyTheme.canvasColor,
-                                child: withKeyHelpTools(
-                                    inputModel.isPhysicalMouse.value
-                                        ? getBodyForMobile()
-                                        : RawTouchGestureDetectorRegion(
-                                            child: getBodyForMobile(),
-                                            ffi: gFFI,
-                                          )),
+                                child: withKeyHelpTools(getTouchBody(ctx)),
                               );
                             }),
                           ),
@@ -787,6 +797,49 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
         }()));
   }
 
+  Widget getTouchBody(BuildContext context) {
+    final ffiModel = isAndroid ? Provider.of<FfiModel>(context) : gFFI.ffiModel;
+    final body = getBodyForMobile();
+    if (inputModel.isPhysicalMouse.value) return body;
+    if (isAndroid && ffiModel.touchMode && !ffiModel.isPeerMobile) {
+      final canvas = gFFI.canvasModel;
+      return AndroidTouchGestures(
+        move: (point) async =>
+            inputModel.keyboardPerm &&
+            await gFFI.cursorModel.move(point.dx, point.dy),
+        click: (right) {
+          if (!right) gFFI.cursorModel.rememberTouchInputPosition();
+          return inputModel.tap(right ? MouseButtons.right : MouseButtons.left);
+        },
+        leftDown: () => inputModel.tapDown(MouseButtons.left),
+        leftUp: () => inputModel.tapUp(MouseButtons.left),
+        scroll: (steps) async {
+          if (inputModel.keyboardPerm) await inputModel.scroll(steps);
+        },
+        zoom: (scale, focus) {
+          if (!canvas.locked) {
+            canvas.updateScale(scale, focus);
+          }
+        },
+        canPanCanvas: () =>
+            !canvas.locked &&
+            !canvas.size.isEmpty &&
+            (canvas.scale > canvas.viewStyle.scale ||
+                canvas.getDisplayWidth() * canvas.scale >
+                    canvas.size.width + 1 ||
+                canvas.getDisplayHeight() * canvas.scale >
+                    canvas.size.height + 1),
+        panCanvas: (delta) {
+          if (canvas.locked) return;
+          if (delta.dx != 0) canvas.panX(delta.dx);
+          if (delta.dy != 0) canvas.panY(delta.dy);
+        },
+        child: body,
+      );
+    }
+    return RawTouchGestureDetectorRegion(child: body, ffi: gFFI);
+  }
+
   Widget getBodyForDesktopWithListener() {
     final ffiModel = Provider.of<FfiModel>(context);
     var paints = <Widget>[ImagePaint(ffiModel: ffiModel)];
@@ -970,6 +1023,7 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             padding: EdgeInsets.symmetric(vertical: 10),
             child: GestureHelp(
               touchMode: gFFI.ffiModel.touchMode,
+              androidDesktopGestures: isAndroid && !gFFI.ffiModel.isPeerMobile,
               onTouchModeChange: (t) {
                 gFFI.ffiModel.toggleTouchMode();
                 final v = gFFI.ffiModel.touchMode ? 'Y' : 'N';

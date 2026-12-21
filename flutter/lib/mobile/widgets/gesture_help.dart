@@ -42,11 +42,13 @@ class GestureHelp extends StatefulWidget {
       required this.touchMode,
       required this.onTouchModeChange,
       required this.virtualMouseMode,
+      this.androidDesktopGestures = false,
       this.inputModel})
       : super(key: key);
   final bool touchMode;
   final OnTouchModeChange onTouchModeChange;
   final VirtualMouseMode virtualMouseMode;
+  final bool androidDesktopGestures;
   final InputModel? inputModel;
 
   @override
@@ -76,6 +78,8 @@ class _GestureHelpState extends State<GestureHelp> {
   @override
   Widget build(BuildContext context) {
     final size = MediaQuery.of(context).size;
+    final isChinese =
+        WidgetsBinding.instance.platformDispatcher.locale.languageCode == 'zh';
     final space = 12.0;
     var width = size.width - 2 * space;
     final minWidth = 90;
@@ -294,18 +298,49 @@ class _GestureHelpState extends State<GestureHelp> {
                           GestureInfo(
                               width,
                               GestureIcons.iconGestureFSwipeRight,
-                              translate("One-Finger Move"),
+                              widget.androidDesktopGestures
+                                  ? (isChinese
+                                      ? '单指按住再移动'
+                                      : 'Hold one finger and move')
+                                  : translate("One-Finger Move"),
                               translate("Mouse Drag")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFThreeFingers,
-                              translate("Three-Finger vertically"),
-                              translate("Mouse Wheel")),
-                          GestureInfo(
-                              width,
-                              GestureIcons.iconGestureFDrag,
-                              translate("Two-Finger Move"),
-                              translate("Canvas Move")),
+                          if (widget.androidDesktopGestures) ...[
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFSwipeRight,
+                                isChinese
+                                    ? '放大后单指轻扫'
+                                    : 'One-Finger Swipe when zoomed',
+                                translate("Canvas Move")),
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFTap_,
+                                translate("Two-Finger Tap"),
+                                translate("Right Mouse")),
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFTap_,
+                                isChinese
+                                    ? '第一指按住，第二指点击'
+                                    : 'Hold one finger and tap with another',
+                                translate("Right Mouse")),
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDragUpDown_,
+                                translate("Two-Finger Move"),
+                                translate("Mouse Wheel")),
+                          ] else ...[
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFThreeFingers,
+                                translate("Three-Finger vertically"),
+                                translate("Mouse Wheel")),
+                            GestureInfo(
+                                width,
+                                GestureIcons.iconGestureFDrag,
+                                translate("Two-Finger Move"),
+                                translate("Canvas Move")),
+                          ],
                           GestureInfo(
                               width,
                               GestureIcons.iconGesturePinch,

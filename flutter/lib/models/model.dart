@@ -1409,7 +1409,8 @@ class FfiModel with ChangeNotifier {
       } else {
         final optSession = await bind.sessionGetOption(
             sessionId: sessionId, arg: kOptionTouchMode);
-        _touchMode = optSession != '';
+        _touchMode =
+            optSession != '' || (isAndroid && connType == ConnType.defaultConn);
       }
     }
     if (isMobile) {
@@ -2807,12 +2808,22 @@ class CanvasModel with ChangeNotifier {
     setScrollPercent(percentX, percentY);
   }
 
-  void mobileFocusCanvasCursor() {
+  void mobileFocusCanvasCursor({Offset? inputPosition}) {
     _timerMobileFocusCanvasCursor?.cancel();
     _timerMobileFocusCanvasCursor =
         Timer(Duration(milliseconds: 100), () async {
       updateSize();
-      _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
+      if (inputPosition == null) {
+        _resetCanvasOffset(getDisplayWidth(), getDisplayHeight());
+      } else if (!_size.isEmpty) {
+        // Keep the input point in view as the keyboard reduces the viewport.
+        final position = Offset(_x, _y) + inputPosition * _scale;
+        final margin = min(24.0, min(_size.width, _size.height) / 2);
+        final adjustY = getAdjustY();
+        _x += position.dx.clamp(margin, _size.width - margin) - position.dx;
+        _y += position.dy.clamp(margin - adjustY, _size.height - margin) -
+            position.dy;
+      }
       notifyListeners();
     });
   }
@@ -3144,6 +3155,11 @@ class CursorModel with ChangeNotifier {
   // Because onDoubleTap() doesn't have the `event` parameter, we can't get the touch event's position.
   bool _lastIsBlocked = false;
   bool _lastKeyboardIsVisible = false;
+  Offset? _lastTouchInputPosition;
+
+  void rememberTouchInputPosition() {
+    _lastTouchInputPosition = Offset(x, y);
+  }
 
   bool get lastKeyboardIsVisible => _lastKeyboardIsVisible;
 
@@ -3177,9 +3193,15 @@ class CursorModel with ChangeNotifier {
     }
     if (isMobile && _lastKeyboardIsVisible != keyboardIsVisible) {
       if (keyboardIsVisible) {
-        parent.target?.canvasModel.saveMobileOffsetBeforeSoftKeyboard();
-        parent.target?.canvasModel.mobileFocusCanvasCursor();
-        parent.target?.canvasModel.isMobileCanvasChanged = false;
+        final ffi = parent.target;
+        ffi?.canvasModel.saveMobileOffsetBeforeSoftKeyboard();
+        final keepInputVisible = isAndroid &&
+            (ffi?.ffiModel.touchMode ?? false) &&
+            !(ffi?.ffiModel.isPeerMobile ?? true);
+        ffi?.canvasModel.mobileFocusCanvasCursor(
+            inputPosition:
+                keepInputVisible ? _lastTouchInputPosition ?? Offset(x, y) : null);
+        ffi?.canvasModel.isMobileCanvasChanged = false;
       } else {
         parent.target?.canvasModel.restoreMobileOffsetAfterSoftKeyboard();
       }
@@ -3840,6 +3862,9 @@ class CursorModel with ChangeNotifier {
   }
 
   updateDisplayOrigin(double x, double y, {updateCursorPos = true}) {
+    if (x != _displayOriginX || y != _displayOriginY) {
+      _lastTouchInputPosition = null;
+    }
     _displayOriginX = x;
     _displayOriginY = y;
     if (updateCursorPos) {
@@ -3853,6 +3878,7 @@ class CursorModel with ChangeNotifier {
 
   updateDisplayOriginWithCursor(
       double x, double y, double xCursor, double yCursor) {
+    _lastTouchInputPosition = null;
     _displayOriginX = x;
     _displayOriginY = y;
     _x = xCursor;
@@ -3862,6 +3888,7 @@ class CursorModel with ChangeNotifier {
   }
 
   clear() {
+    _lastTouchInputPosition = null;
     _x = -10000;
     _x = -10000;
     _image = null;
